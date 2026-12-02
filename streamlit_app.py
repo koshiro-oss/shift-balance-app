@@ -638,10 +638,9 @@ with tab3:
                 if purpose not in expense_totals:
                     expense_totals[purpose] = 0
 
-            expense_totals[purpose] += expense["amount"]
+                expense_totals[purpose] += expense["amount"]
         for purpose, total in sorted(expense_totals.items(),key=lambda x: x[1],reverse=True):
             if total > 0:
-                color = EXPENSES_COLORS[purpose]
                 st.write(f"{purpose}：{total:,}円")
     
     sorted_expenses = sorted([e for e in expenses
