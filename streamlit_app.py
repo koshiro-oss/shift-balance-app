@@ -81,9 +81,25 @@ def load_balance():
 ###===================
 def save_master(workplaces, expense_colors):
 
-    master = {"workplaces": workplaces,"expense_colors": expense_colors}
-    with open("master.json", "w", encoding="utf-8") as file:
-        json.dump(master,file,ensure_ascii=False,indent=4)
+    st.write("save_master実行")
+
+    master = {
+        "workplaces": workplaces,
+        "expense_colors": expense_colors
+    }
+
+    with open(
+        "master.json",
+        "w",
+        encoding="utf-8"
+    ) as file:
+
+        json.dump(
+            master,
+            file,
+            ensure_ascii=False,
+            indent=4
+        )
 
 
 def load_master():
@@ -732,6 +748,7 @@ with tab4:
     color_wk = st.color_picker("色",value=current["color"],key="edit_workplace_color")
     
     if st.button("勤務先更新"):
+        st.write("保存実行")
         WORKPLACES[selected_workplace] = {"hourly_wage": hourly_wage,"closing_day": current["closing_day"],"pay_day": current["pay_day"],"color": color_wk}
         save_master(WORKPLACES,EXPENSES_COLORS)
         st.success("更新しました")
