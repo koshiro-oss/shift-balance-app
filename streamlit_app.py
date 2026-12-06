@@ -109,9 +109,37 @@ def load_master():
 
     return master
 
-master = load_master()
-WORKPLACES = master["workplaces"]
-EXPENSES_COLORS = master["expense_colors"]
+def load_workplaces():
+
+    result = (
+        supabase
+        .table("workplaces")
+        .select("*")
+        .execute()
+    )
+
+    return result.data
+def load_expense_categories():
+
+    result = (
+        supabase
+        .table("expense_categories")
+        .select("*")
+        .execute())
+    return result.data
+
+workplaces_data = load_workplaces()
+WORKPLACES = {
+    row["name"]: {
+        "hourly_wage": row["hourly_wage"],
+        "closing_day": row["closing_day"],
+        "pay_day": row["pay_day"],
+        "color": row["color"]}
+    for row in workplaces_data}
+categories_data = load_expense_categories()
+EXPENSES_COLORS = {
+    row["name"]: row["color"]
+    for row in categories_data}
 
 ###===================
 ####     Utility
