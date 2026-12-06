@@ -76,58 +76,14 @@ def load_balance():
     result = (supabase.table("app_settings").select("current_balance").eq("id", 1).execute())
     return result.data[0]["current_balance"]
 
-###===================
-####     Master
-###===================
-def save_master(workplaces, expense_colors):
-
-    st.write("save_master実行")
-
-    master = {
-        "workplaces": workplaces,
-        "expense_colors": expense_colors
-    }
-
-    with open(
-        "master.json",
-        "w",
-        encoding="utf-8"
-    ) as file:
-
-        json.dump(
-            master,
-            file,
-            ensure_ascii=False,
-            indent=4
-        )
-
-
-def load_master():
-
-    with open("master.json","r",encoding="utf-8") as file:
-        master = json.load(file)
-
-    return master
+###=============================
+####     workplaces
+####     expense_categoryテーブル
+###=============================
 
 def load_workplaces():
-
-    result = (
-        supabase
-        .table("workplaces")
-        .select("*")
-        .execute()
-    )
-
+    result = (supabase.table("workplaces").select("*").execute())
     return result.data
-def load_expense_categories():
-
-    result = (
-        supabase
-        .table("expense_categories")
-        .select("*")
-        .execute())
-    return result.data
-
 workplaces_data = load_workplaces()
 WORKPLACES = {
     row["name"]: {
@@ -136,10 +92,26 @@ WORKPLACES = {
         "pay_day": row["pay_day"],
         "color": row["color"]}
     for row in workplaces_data}
+def update_workplace(name, workplace):
+    (supabase.table("workplaces").update({"hourly_wage": workplace["hourly_wage"],"closing_day": workplace["closing_day"],"pay_day": workplace["pay_day"],"color": workplace["color"]}).eq("name", name).execute())
+def insert_workplace(name, workplace):
+    (supabase.table("workplaces").insert({"id": str(uuid.uuid4()),"name": name,"hourly_wage": workplace["hourly_wage"],"closing_day": workplace["closing_day"],"pay_day": workplace["pay_day"],"color": workplace["color"]}).execute())
+def delete_workplace(name):
+    (supabase.table("workplaces").delete().eq("name", name).execute())
+
+def load_expense_categories():
+    result = (supabase.table("expense_categories").select("*").execute())
+    return result.data
 categories_data = load_expense_categories()
 EXPENSES_COLORS = {
     row["name"]: row["color"]
     for row in categories_data}
+def update_expense_category(name, color):
+    (supabase.table("expense_categories").update({"color": color}).eq("name", name).execute())
+def insert_expense_category(name, color):
+    (supabase.table("expense_categories").insert({"id": str(uuid.uuid4()),"name": name,}).execute())
+def delete_expense_category(name):
+    (supabase.table("expense_categories").delete().eq("name", name).execute())
 
 ###===================
 ####     Utility
@@ -255,6 +227,8 @@ calendar_events = []
 # シフト・給与イベント
 
 for shift in shifts:
+    if shift["workplace"] not in WORKPLACES:
+        continue
     color = WORKPLACES[shift["workplace"]]["color"]
     shift_id = shift["id"]
 
@@ -275,6 +249,9 @@ for (workplace, pay_date), total_salary in pay_events.items():
                             "color": "gold"})
 # 支出イベント
 for expense in expenses:
+    if expense["purpose"] not in EXPENSES_COLORS:
+        st.warning(f"カテゴリ未登録: {expense['purpose']}")
+        continue
     color = EXPENSES_COLORS[expense["purpose"]]
 
     expense_id = expense["id"]
@@ -646,6 +623,8 @@ with tab2:
             st.divider()
             st.markdown(f"#### 📅 {current_date}")
         
+        if shift["workplace"] not in WORKPLACES:
+            continue
         color = WORKPLACES[shift["workplace"]]["color"]
         work_hours = (shift["end_time"] - shift["start_time"] - shift["break_minutes"] / 60)
 
@@ -735,6 +714,9 @@ with tab3:
             st.divider()
             st.markdown(f"#### 📅 {current_date}")
 
+        if expense["purpose"] not in EXPENSES_COLORS:
+            st.warning(f"カテゴリ未登録: {expense['purpose']}")
+            continue
         color = EXPENSES_COLORS[expense["purpose"]]
         with st.container(border=True):
             st.markdown(f"<span style='color:{color}; font-size:20px;'>"f"{expense['purpose']}"f"</span>",unsafe_allow_html=True)
@@ -764,9 +746,9 @@ with tab4:
     for workplace in list(WORKPLACES.keys()):
         st.write(workplace)
         if st.button("削除",key=f"delete_workplace_{workplace}"):
-
-            del WORKPLACES[workplace]
-            save_master(WORKPLACES,EXPENSES_COLORS)
+            
+            delete_workplace(workplace)
+            st.success("削除しました")
             st.rerun()
 
     #編集
@@ -777,9 +759,10 @@ with tab4:
     
     if st.button("勤務先更新"):
         st.write("保存実行")
-        WORKPLACES[selected_workplace] = {"hourly_wage": hourly_wage,"closing_day": current["closing_day"],"pay_day": current["pay_day"],"color": color_wk}
-        save_master(WORKPLACES,EXPENSES_COLORS)
+        workplace = {"hourly_wage": hourly_wage,"closing_day": current["closing_day"],"pay_day": current["pay_day"],"color": color_wk}
+        update_workplace(selected_workplace,workplace)
         st.success("更新しました")
+        st.rerun()
 
     #追加
     workplace_name = st.text_input("勤務先名")
@@ -792,9 +775,10 @@ with tab4:
         elif hourly_wage <= 0:
             st.error("時給を入力してください")
         else:           
-            WORKPLACES[workplace_name] = {"hourly_wage": hourly_wage,"closing_day": 20,"pay_day": 5,"color": workplace_color}
-            save_master(WORKPLACES,EXPENSES_COLORS)
+            new_workplace = {"hourly_wage": hourly_wage,"closing_day": 20,"pay_day": 5,"color": workplace_color}
+            insert_workplace(workplace_name,new_workplace)
             st.success("追加しました")
+            st.rerun()
 
 
     ###----------------------
@@ -806,8 +790,8 @@ with tab4:
     for purpose in list(EXPENSES_COLORS.keys()):
         st.write(purpose)
         if st.button("削除",key=f"delete_expense_{purpose}"):
-            del EXPENSES_COLORS[purpose]
-            save_master(WORKPLACES,EXPENSES_COLORS)
+            delete_expense_category(purpose)
+            st.success("削除しました")
             st.rerun()
 
     #編集
@@ -816,18 +800,18 @@ with tab4:
     color_ex = st.color_picker("色",value = current,key="edit_expense_color")
 
     if st.button("支出更新"):
-        EXPENSES_COLORS[selected_expenses] = color_ex
-        save_master(WORKPLACES,EXPENSES_COLORS)
+        update_expense_category(selected_expenses,color_ex)
         st.success("更新しました")
+        st.rerun()
     
     #追加
     purpose = st.text_input("項目")
     expense_color = st.color_picker("色",key="expense_color")
     register_expense = st.button("支出追加")
     if register_expense:
-        EXPENSES_COLORS[purpose] = expense_color
-        save_master(WORKPLACES,EXPENSES_COLORS)
+        insert_expense_category(purpose,expense_color)
         st.success("追加しました")
+        st.rerun()
 
 with st.expander("カラーパレット"):
     st.subheader("カラーパレット一覧")
