@@ -127,23 +127,19 @@ def calculate_pay_date(work_date, workplace):
         year = work_date.year
         month = work_date.month
         day = work_date.day#年、月、日付を数値データとして取り出し
-        if workplace == "ミスド":
-            if day <= 20:
-                month += 1 #monthに1たす
-            else:
-                month += 2 #monthに2たす
-            if month > 12: #monthが13とか14になったら
-                month -= 12 #12引く
-                year += 1 #年に1たす
-            return f"{year}-{month:02d}-05"
         
-        elif workplace == "コールセンター":
+        closing_day = int(WORKPLACES[workplace]["closing_day"])
+        pay_day = int(WORKPLACES[workplace]["pay_day"])
+        
+        if day <= closing_day:
             month += 1
-            if month > 12:
-                month -= 12 #12引く
-                year += 1 #年に1たす
-            last_day = py_calendar.monthrange(year, month)[1]
-            return f"{year}-{month:02d}-{last_day}"
+        else:
+            month += 2
+
+        while month > 12:
+            month -= 12
+            year += 1
+        return f"{year}-{month:02d}-{pay_day:02d}"
 
 ###==================
 ####   Calculation
@@ -755,11 +751,13 @@ with tab4:
     selected_workplace = st.selectbox("編集する勤務先",list(WORKPLACES.keys()))
     current = WORKPLACES[selected_workplace]
     hourly_wage = st.number_input("時給",value=current["hourly_wage"])
+    closing_day = st.number_input("締日",min_value=1,max_value=31,value=int(current["closing_day"]))
+    pay_day = st.number_input("支払日",min_value=1,max_value=31,value=int(current["pay_day"]))
     color_wk = st.color_picker("色",value=current["color"],key="edit_workplace_color")
     
     if st.button("勤務先更新"):
         st.write("保存実行")
-        workplace = {"hourly_wage": hourly_wage,"closing_day": current["closing_day"],"pay_day": current["pay_day"],"color": color_wk}
+        workplace = {"hourly_wage": hourly_wage,"closing_day": closing_day,"pay_day": pay_day,"color": color_wk}
         update_workplace(selected_workplace,workplace)
         st.success("更新しました")
         st.rerun()
