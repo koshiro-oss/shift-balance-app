@@ -1,11 +1,14 @@
 import streamlit as st
 import json
 from datetime import datetime, date
+from datetime import datetime, timedelta
 import calendar as py_calendar
 from streamlit_calendar import calendar as st_calendar
 import uuid
 import os
 from supabase import create_client
+
+
 
 SUPABASE_URL = st.secrets["SUPABASE_URL"]
 SUPABASE_KEY = st.secrets["SUPABASE_KEY"]
@@ -76,10 +79,27 @@ def load_balance():
     result = (supabase.table("app_settings").select("current_balance").eq("id", 1).execute())
     return result.data[0]["current_balance"]
 
-###=============================
+###======================
+####    Salary CRUD
+###======================
+def load_salary_adjustments():
+
+    result = (supabase.table("salary_adjustments").select("*").execute())
+    return result.data
+
+def save_salary_adjustment(workplace,pay_date,actual_salary,memo=""):
+
+    (supabase.table("salary_adjustments").insert({"id": str(uuid.uuid4()),"workplace": workplace,"pay_date": pay_date,"actual_salary": actual_salary,"memo": memo}).execute())
+
+def update_salary_adjustment(workplace,pay_date,actual_salary,memo=""):
+
+    (supabase.table("salary_adjustments").update({"actual_salary": actual_salary,"memo": memo}).eq("workplace", workplace).eq("pay_date", pay_date).execute())
+
+
+###===============================
 ####     workplaces
 ####     expense_categoryテーブル
-###=============================
+###===============================
 
 def load_workplaces():
     result = (supabase.table("workplaces").select("*").execute())
@@ -164,7 +184,12 @@ for i in range(12):
         current_month -= 12
         current_year += 1
     months.append(f"{current_year}-{current_month:02d}")
-target_month = st.selectbox("対象月",months)
+current_month = date.today().strftime("%Y-%m")
+default_index = (months.index(current_month)
+                 if current_month in months
+                 else 0)
+
+target_month = st.selectbox("対象月",months,index=default_index)
     
 #当月の月収の計算
 def calculate_monthly_income(shifts, target_month):
@@ -175,19 +200,30 @@ def calculate_monthly_income(shifts, target_month):
     #workplace_incomes = {}
     #for workplace in WORKPLACES.keys():
     #workplace_incomes[workplace] = 0
+    
+    pay_events = {}
     for shift in shifts:
         # 指定された支払月（pay_dateの「YYYY-MM」部分）が一致するかチェック
         if target_month == shift["pay_date"][0:7]:
-            salary = shift["salary"]
-            wp = shift["workplace"]
-            
-            monthly_income += salary
-            
-            # 勤務地ごとの合計にも足す（WORKPLACESに含まれている勤務地なら）
-            if wp in workplace_incomes:
-                workplace_incomes[wp] += salary
-            else:
-                monthly_income = monthly_income
+            key = (shift["workplace"],shift["pay_date"])
+
+            if key not in pay_events:
+                pay_events[key] = 0
+
+            pay_events[key] += shift["salary"]
+
+    adjustments = load_salary_adjustments()
+    for (workplace, pay_date), calculated_salary in pay_events.items():
+        adjustment = next((a for a in adjustments
+                           if a["workplace"] == workplace
+                           and a["pay_date"] == pay_date),None)
+        if adjustment:
+            salary = adjustment["actual_salary"]
+        else:
+            salary = calculated_salary
+        monthly_income += salary
+        if workplace in workplace_incomes:
+            workplace_incomes[workplace] += salary       
     return monthly_income, workplace_incomes
 
 #当月の支出
@@ -217,7 +253,9 @@ balance_color = ( "#dcfce7"
                  if future_balance >= 0
                  else "#fee2e2")
 
-### カレンダー ###
+###==================
+###   カレンダー   ###   
+###==================
 calendar_events = []
 
 # シフト・給与イベント
@@ -419,15 +457,7 @@ def show_event_detail(event_type, record):
                 st.rerun()
 
 
-#calendar_state = st_calendar(events = calendar_events ,options={"firstDay": 1},callbacks=["eventClick","dateClick","viewDidMount"],key="calendar")
-calendar_state = st_calendar(
-    events=calendar_events,
-    options={
-        "firstDay": 1,
-        "initialDate": f"{target_month}-01"
-    },
-    callbacks=["eventClick"],
-    key=f"calendar_{target_month}")
+calendar_state = st_calendar(events=calendar_events,options={"firstDay": 1,"initialDate": f"{target_month}-01"},callbacks=["eventClick","dateClick"],key=f"calendar_{target_month}")
 #0：日曜,1：月曜
  #callbacks=["eventClick"]：イベントをクリックしたときの情報を取得する。
  #calendar_state：クリックされたイベントの情報を受け取る
@@ -438,9 +468,10 @@ if calendar_state and calendar_state.get("callback") == "eventClick":
 
     clicked_event = calendar_state["eventClick"]["event"]
     clicked_id = clicked_event["id"]
-    if st.session_state.get("last_clicked_id") == clicked_id:
-        st.stop()
-    st.session_state["last_clicked_id"] = clicked_id
+    
+    #if st.session_state.get("last_clicked_id") == clicked_id:
+    #    st.stop()
+    #st.session_state["last_clicked_id"] = clicked_id
 
     # シフトがクリックされた場合
     if clicked_id.startswith("shift_"):
@@ -470,7 +501,30 @@ if calendar_state and calendar_state.get("callback") == "eventClick":
             st.subheader(f"{workplace}給与")
             st.write("振込日:", pay_date)
             st.write("合計給与:", f"{total_salary}円")
+            adjustments = load_salary_adjustments()
+            adjustment = next((a for a in adjustments
+                   if a["workplace"] == workplace
+                   and a["pay_date"] == pay_date),
+                   None
+                   )
+            if adjustment:
+                st.write("実給与:",f"{adjustment['actual_salary']:,}円")
+            else:
+                st.write("実給与未登録")
+            if st.button("実給与修正"):
+                st.session_state["edit_salary"] = True
+            if st.session_state.get("edit_salary", False):
+                actual_salary = st.number_input("実給与",value=total_salary)
+                memo = st.text_input("メモ")
+
+                if st.button("保存"):
+                    save_salary_adjustment(workplace,pay_date,actual_salary,memo)
+                    
+                    st.session_state["edit_salary"] = False
+                    st.success("保存しました")
+                    st.rerun()
         show_salary()
+
 
 
     # 支出がクリックされた場合
@@ -483,6 +537,11 @@ if calendar_state and calendar_state.get("callback") == "eventClick":
         if expense is not None:
             show_event_detail("expense", expense)
 
+# 日付クリック時の処理
+if (calendar_state and calendar_state.get("callback") == "dateClick"):
+    date_str = calendar_state["dateClick"]["date"]
+    clicked_date = (datetime.fromisoformat(date_str.replace("Z", "+00:00")) + timedelta(hours=9)).date()
+    st.session_state["selected_date"] = (clicked_date.strftime("%Y-%m-%d"))
 tab1, tab2, tab3, tab4 = st.tabs(["ホーム","シフト","支出","設定"])
 
 #ホーム画面
@@ -575,7 +634,13 @@ with tab2:
     #シフト入力
     st.subheader("新規シフト登録")
     workplace = st.selectbox("勤務先",list(WORKPLACES.keys()))
-    work_date = st.date_input("勤務日")
+    
+    # カレンダータップも対応
+    default_date = date.today()
+    if "selected_date" in st.session_state:
+        default_date = datetime.strptime(st.session_state["selected_date"],"%Y-%m-%d").date()
+        work_date = st.date_input("勤務日",value=default_date)
+    
     start_time_input = st.time_input("開始時間",value=datetime.strptime("09:00", "%H:%M").time())
     end_time_input = st.time_input("終了時間",value=datetime.strptime("17:00", "%H:%M").time())
     break_minutes = st.selectbox("休憩時間",[0,15,30,45,60])
@@ -669,7 +734,12 @@ with tab3:
     
     #出費入力
     st.subheader("新規支出登録")
-    due_date = st.date_input("使用日")
+    # カレンダータップ対応
+    default_date = date.today()
+    if "selected_date" in st.session_state:
+        default_date = datetime.strptime(st.session_state["selected_date"],"%Y-%m-%d").date()
+        due_date = st.date_input("使用日",value=default_date)
+    
     memo = st.text_input("メモ")
     amount = st.number_input("料金",min_value=0,step=100)
 
