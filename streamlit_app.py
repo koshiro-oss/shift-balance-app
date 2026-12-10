@@ -89,7 +89,11 @@ def load_salary_adjustments():
 
 def save_salary_adjustment(workplace,pay_date,actual_salary,memo=""):
 
-    (supabase.table("salary_adjustments").insert({"id": str(uuid.uuid4()),"workplace": workplace,"pay_date": pay_date,"actual_salary": actual_salary,"memo": memo}).execute())
+    existing = (supabase.table("salary_adjustments").select("*").eq("workplace", workplace).eq("pay_date", pay_date).execute())
+    if existing.data:
+        (supabase.table("salary_adjustments").update({"actual_salary": actual_salary,"memo": memo}).eq("workplace", workplace).eq("pay_date", pay_date).execute())
+    else:
+        (supabase.table("salary_adjustments").insert({"id": str(uuid.uuid4()),"workplace": workplace,"pay_date": pay_date,"actual_salary": actual_salary,"memo": memo}).execute())
 
 def update_salary_adjustment(workplace,pay_date,actual_salary,memo=""):
 
@@ -230,7 +234,7 @@ def calculate_monthly_income(shifts, target_month):
 def calculate_monthly_expense(expenses,target_month):
     monthly_expense = 0
     for expense in expenses:
-        if target_month == expense["due_date"][0:7]:
+        if target_month == expense["payment_date"][0:7]:
             monthly_expense = monthly_expense + expense["amount"]
         else:
             monthly_expense = monthly_expense
@@ -243,8 +247,7 @@ def calculate_balance(monthly_income, monthly_expense, target_month):
     balance = monthly_income - monthly_expense
     return balance
 
-monthly_income = calculate_monthly_income(shifts,target_month)[0]
-workplace_incomes = calculate_monthly_income(shifts,target_month)[1]
+monthly_income, workplace_incomes = calculate_monthly_income(shifts, target_month)
 monthly_expense = calculate_monthly_expense(expenses,target_month)
 balance = calculate_balance(monthly_income, monthly_expense, target_month)
 
@@ -252,6 +255,28 @@ future_balance = current_balance + balance
 balance_color = ( "#dcfce7"
                  if future_balance >= 0
                  else "#fee2e2")
+
+###====================
+###   クレカ支払い   ###   
+###====================
+# 支払日の決定関数
+def calculate_card_payment_date(expense_date):
+
+    year = expense_date.year
+    month = expense_date.month
+    day = expense_date.day
+
+    if day <= 10:
+        month += 1
+
+    else:
+        month += 2
+
+    while month > 12:
+        month -= 12
+        year += 1
+
+    return f"{year}-{month:02d}-04"
 
 ###==================
 ###   カレンダー   ###   
@@ -291,6 +316,10 @@ for expense in expenses:
     expense_id = expense["id"]
 
     calendar_events.append({"id": f"expense_{expense_id}","title": expense["purpose"],"start": expense["due_date"],"color": color})
+
+    #if expense["payment_method"] == "クレジットカード":
+     #   calendar_events.append({"id": f"expense_{expense_id}","title": expense["purpose"],"start": expense["payment_date"],"color": "gold"})
+
 
 calendar_events.sort(key=lambda calendar_event: calendar_event["start"])
 
@@ -411,11 +440,12 @@ def show_event_detail(event_type, record):
         elif event_type == "expense":
 
             st.subheader("支出詳細")
-
             st.write("項目:", record["purpose"])
             st.write("メモ:", record.get("memo", ""))
             st.write("使用日:", record["due_date"])
             st.write("金額:", record["amount"])
+
+    
 
         # 削除機能
     st.write("---")
@@ -557,9 +587,8 @@ with tab1:
         padding:25px;
         border-radius:15px;
         text-align:center;
-        margin-bottom:20px;
-    ">
-        <h3>予想残高</h3>
+        margin-bottom:20px;">
+        <h3>{int(target_month[5:])}月末の予想残高</h3>
         <h1>{future_balance:,}円</h1>
     </div>
     """,
@@ -620,7 +649,7 @@ with tab1:
     else:
         st.write(f"必要なシフト: ないです")
 
-    current_balance = st.number_input("現在残高",value=current_balance)
+    current_balance = st.number_input(f"{int(target_month[5:])}月1日の残高",value=current_balance)
     if st.button("残高更新"):
         save_balance(current_balance)
         st.success("保存しました")
@@ -742,6 +771,7 @@ with tab3:
     
     memo = st.text_input("メモ")
     amount = st.number_input("料金",min_value=0,step=100)
+    payment_method = st.selectbox("支払方法",["現金", "クレジットカード"])
 
     expense_options = {
         "🍽️ 食費": "食費",
@@ -767,8 +797,15 @@ with tab3:
         if not purpose:
             st.error("カテゴリーを選択してください")
         else:
-            new_expenses = {"id": str(uuid.uuid4()),"purpose": purpose,"memo": memo,"due_date": str(due_date),"amount": int(amount)}
+            if payment_method == "クレジットカード":
+                payment_date = calculate_card_payment_date(due_date)
+            
+            else:
+                payment_date = str(due_date)
+            
+            new_expenses = {"id": str(uuid.uuid4()),"purpose": purpose,"memo": memo,"payment_date": payment_date,"payment_method": payment_method,"due_date": str(due_date),"amount": int(amount)}
             expenses = load_expenses()
+            st.write(new_expenses)
             save_expense(new_expenses)
             st.success("登録しました")
 
