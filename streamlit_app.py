@@ -68,6 +68,25 @@ def update_expense(expense):
         }).eq("id", expense["id"]).execute())
 
 ###======================
+####    Card CRUD
+###======================
+def save_card(card):
+
+    (supabase.table("credit_cards").insert(card).execute())
+def load_card():
+
+    result = (supabase.table("credit_cards").select("*").execute())
+
+    return result.data
+def delete_card(card_name):
+
+    (supabase.table("credit_cards").delete().eq("card_name", card_name).execute())
+def update_card(card):
+
+    (supabase.table("credit_cards").update({"closing_day": card["closing_day"],"payment_day": card["payment_day"],"color": card["color"]})
+     .eq("card_name",card["card_name"]).execute())
+
+###======================
 ####    Balance CRUD
 ###======================
 def save_balance(current_balance):
@@ -166,6 +185,48 @@ def calculate_pay_date(work_date, workplace):
         return f"{year}-{month:02d}-{pay_day:02d}"
 
 ###==================
+####   Credit Card
+###==================
+def load_credit_cards():
+
+    result = (
+        supabase
+        .table("credit_cards")
+        .select("*")
+        .execute()
+    )
+
+    return result.data
+
+cards_data = load_credit_cards()
+
+CREDIT_CARDS = {row["card_name"]: {"closing_day": row["closing_day"],"payment_day": row["payment_day"],"color": row["color"]}
+    for row in cards_data}
+
+# 支払日の決定関数
+def calculate_card_payment_date(expense_date,card_name):
+
+    year = expense_date.year
+    month = expense_date.month
+    day = expense_date.day
+
+    closing_day = (CREDIT_CARDS[card_name]["closing_day"])
+
+    payment_day = (CREDIT_CARDS[card_name]["payment_day"])
+
+    if day <= closing_day:
+        month += 1
+
+    else:
+        month += 2
+
+    while month > 12:
+        month -= 12
+        year += 1
+
+    return f"{year}-{month:02d}-{int(payment_day):02d}"
+
+###==================
 ####   Calculation
 ###==================
 
@@ -256,28 +317,6 @@ balance_color = ( "#dcfce7"
                  if future_balance >= 0
                  else "#fee2e2")
 
-###====================
-###   クレカ支払い   ###   
-###====================
-# 支払日の決定関数
-def calculate_card_payment_date(expense_date):
-
-    year = expense_date.year
-    month = expense_date.month
-    day = expense_date.day
-
-    if day <= 10:
-        month += 1
-
-    else:
-        month += 2
-
-    while month > 12:
-        month -= 12
-        year += 1
-
-    return f"{year}-{month:02d}-04"
-
 ###==================
 ###   カレンダー   ###   
 ###==================
@@ -302,10 +341,7 @@ for shift in shifts:
         pay_events[key] = 0
     pay_events[key] += shift["salary"]
 for (workplace, pay_date), total_salary in pay_events.items():
-    calendar_events.append({"id": f"salary_{workplace}_{pay_date}",
-                            "title": f"{workplace}給与 {total_salary}円",
-                            "start": pay_date,
-                            "color": "gold"})
+    calendar_events.append({"id": f"salary_{workplace}_{pay_date}","title": f"{workplace}給与 {total_salary}円","start": pay_date,"color": "gold"})
 # 支出イベント
 for expense in expenses:
     if expense["purpose"] not in EXPENSES_COLORS:
@@ -317,9 +353,21 @@ for expense in expenses:
 
     calendar_events.append({"id": f"expense_{expense_id}","title": expense["purpose"],"start": expense["due_date"],"color": color})
 
-    #if expense["payment_method"] == "クレジットカード":
-     #   calendar_events.append({"id": f"expense_{expense_id}","title": expense["purpose"],"start": expense["payment_date"],"color": "gold"})
+    # クレカ支払いイベント
+bill_events = {}
+for expense in expenses:
 
+    if expense.get("payment_method") != "クレジットカード":
+        continue
+    payment_date = expense["payment_date"]
+
+    if payment_date not in bill_events:
+        bill_events[payment_date] = 0
+
+    bill_events[payment_date] += expense["amount"]
+    
+    for payment_date, total_bill in bill_events.items():
+        calendar_events.append({"id": f"bill_{payment_date}","title": f"💳請求 {total_bill:,}円","start": payment_date,"color": "orange"})
 
 calendar_events.sort(key=lambda calendar_event: calendar_event["start"])
 
@@ -339,15 +387,20 @@ def delete_data(event_type, record_id):
 @st.dialog("イベント詳細")
 def show_event_detail(event_type, record):
 
-    record_id = record["id"]
+    if event_type == "bill":
+        record_id = f"bill_{record['payment_date']}"
+    else:
+        record_id = record["id"]
+    
     edit_key = f"editing_{event_type}_{record_id}"
-
     # 編集ボタン
-    if st.button("編集", key=f"edit_button_{event_type}_{record_id}"):
-        st.session_state[edit_key] = True
+    if event_type != "bill":
+        if st.button("編集", key=f"edit_button_{event_type}_{record_id}"):
+            st.session_state[edit_key] = True
 
     # 編集モード
-    if st.session_state.get(edit_key, False):
+    if (event_type != "bill"
+        and st.session_state.get(edit_key, False)):
         st.subheader("編集フォーム")
 
         # -------------------
@@ -399,17 +452,23 @@ def show_event_detail(event_type, record):
                 memo = st.text_input("メモ",value=record.get("memo", ""))
                 due_date = st.date_input("使用日",value=datetime.strptime(record["due_date"], "%Y-%m-%d").date())
                 amount = st.number_input("料金",min_value=0,value=int(record["amount"]),step=100)
+                payment_method = st.selectbox("支払い方法",["現金", "クレジットカード","電子マネー"],index=0 if record.get("payment_method") == "現金" else 1)
                 submitted = st.form_submit_button("変更を保存")
 
                 if submitted:
+                    if payment_method == "クレジットカード":
+                        payment_date = calculate_card_payment_date(due_date)
+                    else:
+                        payment_date = str(due_date)
 
-                    record.update({"purpose": purpose,"memo": memo,"due_date": str(due_date),"amount": int(amount)})
+                    record.update({"purpose": purpose,"memo": memo,"due_date": str(due_date),"amount": int(amount),"payment_method": payment_method,"payment_date": str(payment_date)})
 
                     update_expense(record)
 
                     st.session_state[edit_key] = False
                     st.success("変更を保存しました！")
                     st.rerun()
+        
 
     # -------------------
     # 詳細表示モード
@@ -443,48 +502,67 @@ def show_event_detail(event_type, record):
             st.write("項目:", record["purpose"])
             st.write("メモ:", record.get("memo", ""))
             st.write("使用日:", record["due_date"])
+            st.write("支払方法:",record.get("payment_method", "現金"))
+            if record.get("payment_method") == "クレジットカード":
+                st.info(f"💳 {record['payment_date']} に引落予定")
             st.write("金額:", record["amount"])
 
-    
+        elif event_type == "bill":
+            st.subheader("クレカ明細")
+            
+            total_bill = 0
+            
+            for expense in record["expenses"]:
+                
+                st.write(f"{expense['purpose']} | "
+                         f"{expense['memo']} | "
+                         f"{expense['amount']:,}円")
+                
+                total_bill += expense["amount"]
+
+            st.divider()
+            st.write(f"請求額合計: {total_bill:,}円")
 
         # 削除機能
-    st.write("---")
-    
-    record_id = record["id"]
-    delete_key = f"delete_confirm_{event_type}_{record_id}"    
+    # billは削除不可
+    if event_type != "bill":
+        st.write("---")
+        
+        record_id = record["id"]
+        delete_key = (f"delete_confirm_{event_type}_{record_id}")   
+        
+        if not st.session_state.get(delete_key, False):
 
-    if not st.session_state.get(delete_key, False):
+            if st.button("削除", key=f"delete_button_{event_type}_{record_id}"):
 
-        if st.button("削除", key=f"delete_button_{event_type}_{record_id}"):
-
-            st.session_state[delete_key] = True
-            st.rerun()
-
-    else:
-
-        st.warning("本当に削除しますか？")
-
-        col1, col2 = st.columns(2)
-
-        with col1:
-
-            if st.button("削除を確定", key=f"confirm_{event_type}_{record_id}"):
-
-                delete_data(event_type, record_id)
-
-                st.session_state[delete_key] = False
-
-                st.success("削除しました！")
-
+                st.session_state[delete_key] = True
                 st.rerun()
 
-        with col2:
+        else:
 
-            if st.button("キャンセル", key=f"cancel_{event_type}_{record_id}"):
+            st.warning("本当に削除しますか？")
 
-                st.session_state[delete_key] = False
+            col1, col2 = st.columns(2)
 
-                st.rerun()
+            with col1:
+  
+                if st.button("削除を確定", key=f"confirm_{event_type}_{record_id}"):
+
+                    delete_data(event_type, record_id)
+
+                    st.session_state[delete_key] = False
+ 
+                    st.success("削除しました！")
+
+                    st.rerun()
+
+            with col2:
+
+                if st.button("キャンセル", key=f"cancel_{event_type}_{record_id}"):
+
+                    st.session_state[delete_key] = False
+
+                    st.rerun()
 
 
 calendar_state = st_calendar(events=calendar_events,options={"firstDay": 1,"initialDate": f"{target_month}-01"},callbacks=["eventClick","dateClick"],key=f"calendar_{target_month}")
@@ -566,6 +644,17 @@ if calendar_state and calendar_state.get("callback") == "eventClick":
 
         if expense is not None:
             show_event_detail("expense", expense)
+
+    # クレカ請求がクリックされた場合
+    elif clicked_id.startswith("bill_"):
+        payment_date = clicked_id[len("bill_"):]
+
+    card_expenses = [
+        e for e in expenses
+        if e.get("payment_method") == "クレジットカード"
+        and e["payment_date"] == payment_date]
+
+    show_event_detail("bill",{"payment_date": payment_date,"expenses": card_expenses})
 
 # 日付クリック時の処理
 if (calendar_state and calendar_state.get("callback") == "dateClick"):
@@ -771,7 +860,10 @@ with tab3:
     
     memo = st.text_input("メモ")
     amount = st.number_input("料金",min_value=0,step=100)
-    payment_method = st.selectbox("支払方法",["現金", "クレジットカード"])
+    payment_method = st.selectbox("支払方法",["現金", "クレジットカード","paypay"])
+    selected_card = None
+    if payment_method == "クレジットカード":
+        selected_card = st.selectbox("カード",list(CREDIT_CARDS.keys()))
 
     expense_options = {
         "🍽️ 食費": "食費",
@@ -781,7 +873,7 @@ with tab3:
         "👕 ファッション": "ファッション",
         "✂️ ヘアケア": "ヘアケア",
         "🧖 スキンケア": "スキンケア",
-        "💊 医療": "医療",
+        "💊 医療": "医療費",
         "⭐ 遊び": "遊び",
         "🧼 日用品": "日用品",
         "✏️ 勉強": "勉強",
@@ -798,7 +890,7 @@ with tab3:
             st.error("カテゴリーを選択してください")
         else:
             if payment_method == "クレジットカード":
-                payment_date = calculate_card_payment_date(due_date)
+                payment_date = calculate_card_payment_date(due_date,selected_card)
             
             else:
                 payment_date = str(due_date)
@@ -917,6 +1009,53 @@ with tab4:
         insert_expense_category(purpose,expense_color)
         st.success("追加しました")
         st.rerun()
+
+    ###----------------------
+    #Credit Card操作
+    ###----------------------
+    st.subheader("クレジットカード")
+    
+    # 削除
+    for card in list(CREDIT_CARDS.keys()):
+        st.write(card)
+        if st.button("削除",key=f"delete_card_{card}"):
+            
+            delete_card(card)
+            st.success("削除しました")
+            st.rerun()
+
+    #編集
+    selected_card = st.selectbox("編集するカード",list(CREDIT_CARDS.keys()))
+    current = CREDIT_CARDS[selected_card]
+    closing_day = st.number_input("締日",min_value=1,max_value=31,value=int(current["closing_day"]),key="edit_card_closing_day")
+    payment_day = st.number_input("請求日",min_value=1,max_value=31,value=int(current["payment_day"]),key="edit_card_payment_day")
+    color_cd = st.color_picker("色",value=current["color"],key="edit_card_color")
+    
+    if st.button("カード更新"):
+        st.write("保存実行")
+        card = {"card_name": selected_card,"closing_day": closing_day,"payment_day": payment_day,"color": color_cd}
+        update_card(card)
+        st.success("更新しました")
+        st.rerun()
+
+    #追加
+    card_name = st.text_input("カード名")
+    card_closeday = st.number_input("締日",min_value=1,max_value=31,value=10,key="new_card_closing_day")
+    card_paymentday = st.number_input("請求日",min_value=1,max_value=31,value=4,key="new_card_payment_day")
+    card_color = st.color_picker("色",value=current["color"],key="new_card_color")
+
+    register_card = st.button("カード追加")
+    if register_card:
+        if card_name.strip() == "":
+            st.error("カード名を入力してください")
+        else:           
+            new_card = {"id": str(uuid.uuid4()),"card_name": card_name,"closing_day": int(card_closeday),"payment_day": int(card_paymentday),"color": card_color}
+            save_card(new_card)
+            st.success("追加しました")
+            st.rerun()
+
+
+
 
 with st.expander("カラーパレット"):
     st.subheader("カラーパレット一覧")
