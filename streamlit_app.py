@@ -776,7 +776,7 @@ with tab2:
     pay_date = calculate_pay_date(work_date,workplace)
 
     st.write('振り込み日',f"{pay_date}")
-    st.write('給料',f"{salary}")
+    st.write('給料',f"{salary}円")
     
     #登録ボタンの表示
     register1 = st.button("シフト登録")
