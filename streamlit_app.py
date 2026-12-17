@@ -113,6 +113,25 @@ with st.sidebar:
         st.rerun()
 
 
+st.set_page_config(page_title="ShiftBalanceApp",page_icon="📅",layout="wide",initial_sidebar_state="collapsed")
+st.markdown("""
+<style>
+/* スマホ向け */
+@media (max-width: 768px) {
+
+    /* メイン画面の余白 */
+    .block-container {padding-top: 1rem;padding-left: 0.6rem;padding-right: 0.6rem;padding-bottom: 2rem;}
+
+    /* ボタン */
+    .stButton button {min-height: 44px;border-radius: 10px;}
+
+    /* 入力欄 */
+    .stTextInput input,.stNumberInput input {font-size: 16px;}
+
+    /* カレンダー */
+    .fc {font-size: 12px;}
+    .fc .fc-daygrid-day-number {font-size: 13px;}}</style>""", unsafe_allow_html=True)
+
 st.title("収支管理アプリ")
 
 ###=====================
@@ -1164,50 +1183,34 @@ with tab1:
     # -------------------------
     # 残高推移グラフ
     # -------------------------
+    with st.expander("残高チャート"):
+        st.subheader("📈 残高推移")
+        
+        graph_mode = st.segmented_control("表示単位",["日別", "週別"],default="日別",key="balance_graph_mode")
 
-    st.subheader("📈 残高推移")
+        balance_df = calculate_balance_history(shifts,expenses,target_month,current_balance)
 
-    graph_mode = st.segmented_control(
-        "表示単位",
-        ["日別", "週別"],
-        default="日別",
-        key="balance_graph_mode")
+        if graph_mode == "週別":
 
-    balance_df = calculate_balance_history(
-        shifts,
-        expenses,
-        target_month,
-        current_balance)
+            balance_df["日付"] = pd.to_datetime(balance_df["日付"])
 
-    if graph_mode == "週別":
+            balance_df = (balance_df.set_index("日付").resample("W-SUN").last().reset_index())
 
-        balance_df["日付"] = pd.to_datetime(balance_df["日付"])
+        st.line_chart(balance_df,x="日付",y="予想残高",height=300)
 
-        balance_df = (
-            balance_df
-            .set_index("日付")
-            .resample("W-SUN")
-            .last()
-            .reset_index())
 
-    st.line_chart(
-        balance_df,
-        x="日付",
-        y="予想残高",
-        height=300)
-
-    
-    st.subheader("労働時間不足")
-    if balance<0:
-        for workplace in list(WORKPLACES.keys()):
-            hourly_wage = WORKPLACES[workplace]["hourly_wage"]  
-            if hourly_wage > 0:
-                required_hours = abs(balance) / hourly_wage
-                color = WORKPLACES[workplace]["color"]
-                st.markdown(f"<span style='color:{color}'>"f"勤務地:{workplace}"f"</span>",unsafe_allow_html=True)
-                st.write(f"必要なシフト: {required_hours:.1f}時間")
-    else:
-        st.write(f"必要なシフト: ないです")
+    with st.expander("労働不足"):
+        st.subheader("労働時間不足")
+        if balance<0:
+            for workplace in list(WORKPLACES.keys()):
+                hourly_wage = WORKPLACES[workplace]["hourly_wage"]  
+                if hourly_wage > 0:
+                    required_hours = abs(balance) / hourly_wage
+                    color = WORKPLACES[workplace]["color"]
+                    st.markdown(f"<span style='color:{color}'>"f"勤務地:{workplace}"f"</span>",unsafe_allow_html=True)
+                    st.write(f"必要なシフト: {required_hours:.1f}時間")
+        else:
+            st.write(f"必要なシフト: ないです")
 
     current_balance = st.number_input(f"{int(target_month[5:])}月1日の残高",value=current_balance)
     if st.button("残高更新"):
